@@ -1,0 +1,20 @@
+{
+  "tiers": { "tier1": 15, "tier2": 360, "tier3": 1440 },
+  "note": "minutes between visits per tier. NubiliousBot promotes a feed to tier1 when it publishes a lot and demotes quiet ones. Edit freely; every URL must be a public RSS/Atom feed.",
+  "feeds": [
+    { "url": "https://hnrss.org/frontpage", "tier": "tier1", "category": "tech" },
+    { "url": "https://huggingface.co/blog/feed.xml", "tier": "tier1", "category": "ai" },
+    { "url": "https://rss.arxiv.org/rss/cs.AI", "tier": "tier1", "category": "ai" },
+    { "url": "https://techcrunch.com/feed/", "tier": "tier1", "category": "tech" },
+    { "url": "https://www.theverge.com/rss/index.xml", "tier": "tier1", "category": "tech" },
+    { "url": "https://pib.gov.in/RssMain.aspx?ModId=6&Lang=1&Regid=3", "tier": "tier1", "category": "india" },
+    { "url": "https://www.thehindu.com/news/national/feeder/default.rss", "tier": "tier1", "category": "india" },
+    { "url": "https://indianexpress.com/feed/", "tier": "tier1", "category": "india" },
+    { "url": "https://dev.to/feed", "tier": "tier2", "category": "dev" },
+    { "url": "https://stackoverflow.blog/feed/", "tier": "tier2", "category": "dev" },
+    { "url": "https://www.sciencedaily.com/rss/computers_math/artificial_intelligence.xml", "tier": "tier2", "category": "science" },
+    { "url": "https://www.nasa.gov/feeds/iotd-feed/", "tier": "tier3", "category": "space" },
+    { "url": "https://commons.wikimedia.org/w/api.php?action=featuredfeed&feed=potd&feedformat=atom", "tier": "tier3", "category": "visual" },
+    { "url": "https://en.wikipedia.org/w/api.php?action=featuredfeed&feed=onthisday&feedformat=atom", "tier": "tier3", "category": "reference" }
+  ]
+}

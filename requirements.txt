@@ -1,0 +1,4 @@
+beautifulsoup4>=4.12
+feedparser>=6.0
+requests>=2.31
+huggingface_hub>=0.24

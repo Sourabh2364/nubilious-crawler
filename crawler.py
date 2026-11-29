@@ -1,0 +1,441 @@
+#!/usr/bin/env python3
+"""NubiliousBot: a polite, self-learning crawler that builds a SQLite FTS5 search index (text + image URLs, never image files)
+and syncs it to a private Hugging Face dataset. Runs on a GitHub Actions cron, not on the LEPSA server.
+
+Env:  HF_TOKEN (write)   HF_SEARCH_REPO (e.g. Saura123/nubilious-search-index)   MAX_RUNTIME_SEC (default 240)
+      NBOT_DB (default nubilious_index.db)  NBOT_SOURCES (default sources.json)  NBOT_DEMAND (default demand_queries.json, optional)
+      NBOT_MAX_DOCS (default 50000)  NBOT_DOMAIN_DELAY (default 3, seconds)  NBOT_SKIP_UPLOAD=1 / NBOT_SKIP_DOWNLOAD=1 (tests)
+      HF_ENDPOINT (tests only)
+"""
+import hashlib, json, os, re, sqlite3, sys, time
+from collections import defaultdict, deque
+from urllib import robotparser
+from urllib.parse import urljoin, urlparse
+
+import feedparser
+import requests
+from bs4 import BeautifulSoup
+
+UA = "Mozilla/5.0 (compatible; NubiliousBot/1.0; +https://lepsa.pages.dev/bot)"
+DB_NAME = "nubilious_index.db"
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+def env(name, default=""):
+    v = os.environ.get(name)
+    return v if v not in (None, "") else default
+
+DB_PATH = env("NBOT_DB", os.path.join(HERE, DB_NAME))
+SOURCES = env("NBOT_SOURCES", os.path.join(HERE, "sources.json"))
+DEMAND = env("NBOT_DEMAND", os.path.join(HERE, "demand_queries.json"))
+MAX_RUNTIME = int(env("MAX_RUNTIME_SEC", "240"))
+MAX_DOCS = int(env("NBOT_MAX_DOCS", "50000"))
+DOMAIN_DELAY = float(env("NBOT_DOMAIN_DELAY", "3"))
+HF_REPO = env("HF_SEARCH_REPO")
+HF_TOKEN = env("HF_TOKEN")
+HF_BASE = env("HF_ENDPOINT", "https://huggingface.co").rstrip("/")
+T0 = time.time()
+
+def left():
+    return MAX_RUNTIME - (time.time() - T0)
+
+def log(*a):
+    print("[nbot %5.1fs]" % (time.time() - T0), *a, flush=True)
+
+SCHEMA = """
+PRAGMA journal_mode = WAL;
+PRAGMA synchronous = NORMAL;
+CREATE TABLE IF NOT EXISTS crawl_queue (
+    url_hash TEXT PRIMARY KEY, url TEXT UNIQUE NOT NULL, domain TEXT NOT NULL,
+    tier TEXT NOT NULL DEFAULT 'tier1', priority_score REAL NOT NULL DEFAULT 1.0,
+    etag TEXT, last_modified TEXT, last_crawled INTEGER NOT NULL DEFAULT 0,
+    fail_count INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'pending'
+);
+CREATE INDEX IF NOT EXISTS idx_queue_schedule ON crawl_queue(status, tier, priority_score DESC, last_crawled ASC);
+CREATE VIRTUAL TABLE IF NOT EXISTS web_index USING fts5(
+    url UNINDEXED, domain UNINDEXED, published_at UNINDEXED, image_url UNINDEXED,
+    title, image_alt, content, tokenize = 'porter unicode61 remove_diacritics 1'
+);
+-- kinds: 'feed' rows hold the feed itself (tier = how often it is visited), 'page' rows are articles. Extra bookkeeping tables:
+CREATE TABLE IF NOT EXISTS feed_stats (url TEXT PRIMARY KEY, new_last INTEGER NOT NULL DEFAULT 0, empty_runs INTEGER NOT NULL DEFAULT 0, category TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS page_hint (url TEXT PRIMARY KEY, title TEXT, summary TEXT, image TEXT, image_alt TEXT, published TEXT);
+CREATE TABLE IF NOT EXISTS bot_meta (k TEXT PRIMARY KEY, v TEXT);
+"""
+
+def h(url):
+    return hashlib.sha1(url.encode("utf-8")).hexdigest()
+
+# ---------------------------------------------------------------- Hugging Face sync
+def hf_download():
+    if env("NBOT_SKIP_DOWNLOAD") or not HF_REPO or not HF_TOKEN:
+        log("no download (test mode or no repo/token): starting from the local file or fresh")
+        return
+    url = "%s/datasets/%s/resolve/main/%s" % (HF_BASE, HF_REPO, DB_NAME)
+    try:
+        r = requests.get(url, headers={"Authorization": "Bearer " + HF_TOKEN, "User-Agent": UA}, timeout=60, stream=True)
+        if r.status_code == 404:
+            log("dataset has no index yet: starting fresh")
+            return
+        r.raise_for_status()
+        tmp = DB_PATH + ".dl"
+        with open(tmp, "wb") as f:
+            for chunk in r.iter_content(1 << 20):
+                f.write(chunk)
+        os.replace(tmp, DB_PATH)
+        for ext in ("-wal", "-shm"):
+            if os.path.exists(DB_PATH + ext):
+                os.remove(DB_PATH + ext)
+        log("index downloaded: %.1f MB" % (os.path.getsize(DB_PATH) / 1e6))
+    except Exception as e:
+        log("download failed (%s): continuing with a fresh/local index" % e)
+
+def hf_upload():
+    if env("NBOT_SKIP_UPLOAD"):
+        log("upload skipped (test mode)")
+        return True
+    if not HF_REPO or not HF_TOKEN:
+        log("HF_SEARCH_REPO / HF_TOKEN missing: index NOT uploaded")
+        return False
+    try:
+        from huggingface_hub import HfApi
+        api = HfApi(endpoint=HF_BASE, token=HF_TOKEN)
+        api.create_repo(HF_REPO, repo_type="dataset", private=True, exist_ok=True)
+        api.upload_file(path_or_fileobj=DB_PATH, path_in_repo=DB_NAME, repo_id=HF_REPO, repo_type="dataset",
+                        commit_message="NubiliousBot index %s" % time.strftime("%Y-%m-%d %H:%M", time.gmtime()))
+        log("index uploaded to", HF_REPO)
+        return True
+    except Exception as e:
+        log("UPLOAD FAILED:", e)
+        return False
+
+# ---------------------------------------------------------------- polite HTTP
+class Polite:
+    def __init__(self):
+        self.s = requests.Session()
+        self.s.headers.update({"User-Agent": UA, "Accept": "text/html,application/xhtml+xml,application/xml,application/rss+xml,application/atom+xml;q=0.9,*/*;q=0.5"})
+        self.last = defaultdict(float)
+        self.robots = {}
+
+    def wait(self, domain):
+        gap = DOMAIN_DELAY - (time.time() - self.last[domain])
+        if gap > 0:
+            if gap > left() - 2:
+                return False
+            time.sleep(gap)
+        return True
+
+    def allowed(self, url):
+        p = urlparse(url)
+        key = p.scheme + "://" + p.netloc
+        rp = self.robots.get(key)
+        if rp is None:
+            rp = robotparser.RobotFileParser()
+            try:
+                r = self.s.get(key + "/robots.txt", timeout=8)
+                if r.status_code == 200:
+                    rp.parse(r.text.splitlines())
+                elif 400 <= r.status_code < 500:
+                    rp.parse([])            # no robots.txt = allowed
+                else:
+                    rp.parse(["User-agent: *", "Disallow: /"])   # server trouble: be careful
+            except Exception:
+                rp.parse([])
+            self.robots[key] = rp
+        try:
+            return rp.can_fetch("NubiliousBot", url)
+        except Exception:
+            return True
+
+    def get(self, url, etag=None, lastmod=None):
+        dom = urlparse(url).netloc
+        if not self.wait(dom):
+            return None
+        headers = {}
+        if etag: headers["If-None-Match"] = etag
+        if lastmod: headers["If-Modified-Since"] = lastmod
+        try:
+            r = self.s.get(url, headers=headers, timeout=15, allow_redirects=True)
+        except Exception as e:
+            self.last[dom] = time.time()
+            return ("error", str(e))
+        self.last[dom] = time.time()
+        return ("ok", r)
+
+# ---------------------------------------------------------------- extraction
+BAD_IMG = re.compile(r"(icon|logo|avatar|pixel|1x1|sprite|badge|tracking|spacer|blank)", re.I)
+
+def clean_img(base, raw):
+    if not raw:
+        return ""
+    u = urljoin(base, raw.strip())
+    if not u.startswith("https://") or len(u) > 600:
+        return ""
+    path = urlparse(u).path.lower()
+    if path.endswith(".svg") or BAD_IMG.search(path):
+        return ""
+    return u
+
+def extract_hero_image(soup, page_url, title=""):
+    """(image_url, image_alt). Never downloads the image. Order: og:image, twitter:image, first big <img> in article/main."""
+    def meta(**attrs):
+        t = soup.find("meta", attrs=attrs)
+        return (t.get("content") or "").strip() if t else ""
+    og = clean_img(page_url, meta(property="og:image") or meta(property="og:image:url"))
+    if og:
+        return og, (meta(property="og:image:alt") or title)[:200]
+    tw = clean_img(page_url, meta(name="twitter:image") or meta(name="twitter:image:src"))
+    if tw:
+        return tw, (meta(name="twitter:image:alt") or title)[:200]
+    scope = soup.find("article") or soup.find("main")
+    if scope:
+        for im in scope.find_all("img"):
+            src = im.get("src") or im.get("data-src") or ""
+            u = clean_img(page_url, src)
+            if not u:
+                continue
+            try:
+                if im.get("width") and int(re.sub(r"\D", "", str(im.get("width"))) or 0) < 300:
+                    continue
+            except ValueError:
+                pass
+            return u, (im.get("alt") or title).strip()[:200]
+    return "", ""
+
+def extract_page(html, page_url):
+    soup = BeautifulSoup(html, "html.parser")
+    title = (soup.title.get_text(" ", strip=True) if soup.title else "")
+    og_t = soup.find("meta", attrs={"property": "og:title"})
+    if og_t and og_t.get("content"):
+        title = og_t["content"].strip()
+    img, alt = extract_hero_image(soup, page_url, title)
+    pub = ""
+    for k in ({"property": "article:published_time"}, {"name": "date"}, {"itemprop": "datePublished"}):
+        t = soup.find("meta", attrs=k)
+        if t and t.get("content"):
+            pub = t["content"].strip()[:40]; break
+    if not pub:
+        tm = soup.find("time")
+        if tm and (tm.get("datetime") or tm.get_text(strip=True)):
+            pub = (tm.get("datetime") or tm.get_text(strip=True))[:40]
+    for t in soup(["script", "style", "nav", "footer", "aside", "form", "noscript", "iframe", "header"]):
+        t.decompose()
+    for t in soup.find_all(attrs={"class": re.compile(r"(^|\s)(ad|ads|advert|advertisement|promo|sponsor|cookie|newsletter|comments?)(\s|$)", re.I)}):
+        t.decompose()
+    root = soup.find("article") or soup.find("main") or soup.body or soup
+    parts = []
+    h1 = root.find("h1")
+    if h1:
+        parts.append(h1.get_text(" ", strip=True))
+    for p in root.find_all(["p", "li"]):
+        tx = p.get_text(" ", strip=True)
+        if len(tx) > 30:
+            parts.append(tx)
+    text = re.sub(r"\s+", " ", " ".join(parts)).strip()[:4000]
+    return {"title": title[:300], "content": text, "image_url": img, "image_alt": alt, "published": pub}
+
+def entry_image(e, page_url):
+    for k in ("media_content", "media_thumbnail"):
+        for m in (e.get(k) or []):
+            u = clean_img(page_url, m.get("url", ""))
+            if u: return u
+    for l in (e.get("links") or []):
+        if l.get("rel") == "enclosure" and str(l.get("type", "")).startswith("image"):
+            u = clean_img(page_url, l.get("href", ""))
+            if u: return u
+    html = ""
+    if e.get("content"): html = e["content"][0].get("value", "")
+    html = html or e.get("summary", "")
+    m = re.search(r'<img[^>]+src=["\']([^"\']+)', html or "")
+    return clean_img(page_url, m.group(1)) if m else ""
+
+def strip_html(s):
+    return re.sub(r"\s+", " ", BeautifulSoup(s or "", "html.parser").get_text(" ", strip=True)).strip()
+
+# ---------------------------------------------------------------- index writes
+def upsert_doc(db, url, doc):
+    db.execute("DELETE FROM web_index WHERE url = ?", (url,))
+    db.execute("INSERT INTO web_index (url, domain, published_at, image_url, title, image_alt, content) VALUES (?,?,?,?,?,?,?)",
+               (url, urlparse(url).netloc, doc.get("published", ""), doc.get("image_url", ""), doc.get("title", ""), doc.get("image_alt", ""), doc.get("content", "")))
+
+def queue_add(db, url, tier, prio=1.0):
+    db.execute("INSERT OR IGNORE INTO crawl_queue (url_hash, url, domain, tier, priority_score, status) VALUES (?,?,?,?,?, 'pending')",
+               (h(url), url, urlparse(url).netloc, tier, prio))
+
+# ---------------------------------------------------------------- feeds
+def load_sources(db):
+    cfg = json.load(open(SOURCES, encoding="utf-8"))
+    mins = cfg.get("tiers", {"tier1": 15, "tier2": 360, "tier3": 1440})
+    for f in cfg.get("feeds", []):
+        u = f["url"]
+        db.execute("INSERT OR IGNORE INTO crawl_queue (url_hash, url, domain, tier, priority_score, status) VALUES (?,?,?,?,?, 'feed')",
+                   (h(u), u, urlparse(u).netloc, f.get("tier", "tier2"), 5.0))
+        db.execute("INSERT OR IGNORE INTO feed_stats (url, category) VALUES (?,?)", (u, f.get("category", "")))
+    return mins
+
+def process_feed(db, bot, row, mins):
+    url, tier = row["url"], row["tier"]
+    res = bot.get(url, row["etag"], row["last_modified"])
+    now = int(time.time())
+    if res is None:
+        return
+    if res[0] == "error" or res[1].status_code >= 400:
+        fc = row["fail_count"] + 1
+        db.execute("UPDATE crawl_queue SET fail_count=?, last_crawled=?, status=? WHERE url=?", (fc, now, "feed" if fc < 6 else "dead", url))
+        log("feed failed:", url, res[1] if res[0] == "error" else res[1].status_code)
+        return
+    r = res[1]
+    if r.status_code == 304:
+        db.execute("UPDATE crawl_queue SET last_crawled=? WHERE url=?", (now, url)); return
+    parsed = feedparser.parse(r.content)
+    new = 0
+    for e in parsed.entries[:60]:
+        link = (e.get("link") or "").strip()
+        if not link.startswith("http"):
+            continue
+        if db.execute("SELECT 1 FROM crawl_queue WHERE url_hash=?", (h(link),)).fetchone():
+            continue
+        title = strip_html(e.get("title", ""))[:300]
+        summ = strip_html((e.get("content") or [{}])[0].get("value", "") if e.get("content") else e.get("summary", ""))[:1500]
+        pub = (e.get("published") or e.get("updated") or "")[:40]
+        img = entry_image(e, link)
+        queue_add(db, link, tier, 2.0 if tier == "tier1" else 1.0)
+        db.execute("INSERT OR REPLACE INTO page_hint (url,title,summary,image,image_alt,published) VALUES (?,?,?,?,?,?)", (link, title, summ, img, title, pub))
+        if title:   # searchable at once from the feed text; the page crawl below adds the full text
+            upsert_doc(db, link, {"title": title, "content": summ, "image_url": img, "image_alt": title if img else "", "published": pub})
+        new += 1
+    st = db.execute("SELECT empty_runs FROM feed_stats WHERE url=?", (url,)).fetchone()
+    empty = (st["empty_runs"] + 1) if (new == 0 and st) else 0
+    new_tier = tier                                   # self-learning: busy feeds move up, quiet ones move down
+    if new >= 8 and tier != "tier1": new_tier = "tier1"
+    elif empty >= 4 and tier == "tier1": new_tier = "tier2"; empty = 0
+    elif empty >= 6 and tier == "tier2": new_tier = "tier3"; empty = 0
+    db.execute("UPDATE feed_stats SET new_last=?, empty_runs=? WHERE url=?", (new, empty, url))
+    db.execute("UPDATE crawl_queue SET etag=?, last_modified=?, last_crawled=?, fail_count=0, tier=? WHERE url=?",
+               (r.headers.get("ETag"), r.headers.get("Last-Modified"), now, new_tier, url))
+    log("feed ok: %s (+%d new)%s" % (url, new, " -> " + new_tier if new_tier != tier else ""))
+
+# ---------------------------------------------------------------- demand (what LEPSA users search for)
+def apply_demand(db):
+    if not os.path.exists(DEMAND):
+        return
+    try:
+        qs = json.load(open(DEMAND, encoding="utf-8"))
+        qs = qs.get("queries", qs) if isinstance(qs, dict) else qs
+    except Exception:
+        return
+    n = 0
+    for q in (qs or [])[:50]:
+        words = [w for w in re.findall(r"\w{4,}", str(q).lower())][:4]
+        if not words:
+            continue
+        for w in words:
+            c = db.execute("UPDATE crawl_queue SET priority_score = priority_score + 5 WHERE status='pending' AND lower(url) LIKE ?", ("%" + w + "%",)).rowcount
+            n += max(c, 0)
+            for (u,) in db.execute("SELECT url FROM web_index WHERE web_index MATCH ? LIMIT 20", ('"' + w + '"',)).fetchall():
+                db.execute("UPDATE crawl_queue SET priority_score = priority_score + 2 WHERE url=? AND status IN ('pending','indexed')", (u,))
+    log("demand queries applied (%d queue rows boosted)" % n)
+
+# ---------------------------------------------------------------- pages
+def crawl_pages(db, bot):
+    done = 0
+    while left() > 6:
+        rows = db.execute("SELECT * FROM crawl_queue WHERE status='pending' ORDER BY priority_score DESC, last_crawled ASC LIMIT 400").fetchall()
+        if not rows:
+            break
+        # round robin between domains so no single site is hit twice in a row
+        by = defaultdict(deque)
+        for r in rows:
+            by[r["domain"]].append(r)
+        order = []
+        while any(by.values()):
+            for d in list(by):
+                if by[d]:
+                    order.append(by[d].popleft())
+        progressed = False
+        for r in order:
+            if left() <= 6:
+                break
+            url = r["url"]
+            now = int(time.time())
+            if not bot.allowed(url):
+                db.execute("UPDATE crawl_queue SET status='blocked', last_crawled=? WHERE url=?", (now, url))
+                db.execute("DELETE FROM web_index WHERE url = ?", (url,))      # robots.txt says no: it is not kept in the index either
+                db.execute("DELETE FROM page_hint WHERE url = ?", (url,)); continue
+            res = bot.get(url, r["etag"], r["last_modified"])
+            if res is None:
+                continue                       # not enough time left for this domain's delay
+            progressed = True
+            hint = db.execute("SELECT * FROM page_hint WHERE url=?", (url,)).fetchone()
+            if res[0] == "error" or res[1].status_code >= 400:
+                fc = r["fail_count"] + 1
+                # after 3 failures the page is given up ("blocked"); its feed text, if any, stays searchable
+                db.execute("UPDATE crawl_queue SET fail_count=?, last_crawled=?, status=? WHERE url=?", (fc, now, "pending" if fc < 3 else "blocked", url))
+                continue
+            resp = res[1]
+            if resp.status_code == 304:
+                db.execute("UPDATE crawl_queue SET status='indexed', last_crawled=? WHERE url=?", (now, url)); continue
+            ctype = resp.headers.get("Content-Type", "")
+            if "html" not in ctype.lower():
+                db.execute("UPDATE crawl_queue SET status='indexed', last_crawled=? WHERE url=?", (now, url)); continue
+            doc = extract_page(resp.text, resp.url)
+            if hint:                           # fill gaps from the feed
+                doc["title"] = doc["title"] or hint["title"]
+                if len(doc["content"]) < 200 and hint["summary"]:
+                    doc["content"] = (doc["content"] + " " + hint["summary"]).strip()[:4000]
+                if not doc["image_url"] and hint["image"]:
+                    doc["image_url"], doc["image_alt"] = hint["image"], hint["image_alt"] or doc["title"]
+                doc["published"] = doc["published"] or hint["published"]
+            if doc["title"] and (doc["content"] or doc["image_url"]):
+                upsert_doc(db, url, doc)
+            db.execute("UPDATE crawl_queue SET etag=?, last_modified=?, last_crawled=?, fail_count=0, status='indexed' WHERE url=?",
+                       (resp.headers.get("ETag"), resp.headers.get("Last-Modified"), now, url))
+            done += 1
+            if done % 20 == 0:
+                db.commit()
+        if not progressed:
+            break
+    return done
+
+def prune(db):
+    n = db.execute("SELECT count(*) FROM web_index").fetchone()[0]
+    if n > MAX_DOCS:
+        cut = n - MAX_DOCS
+        db.execute("DELETE FROM web_index WHERE rowid IN (SELECT rowid FROM web_index ORDER BY rowid ASC LIMIT ?)", (cut,))
+        db.execute("DELETE FROM crawl_queue WHERE status IN ('indexed','blocked','dead') AND url NOT IN (SELECT url FROM web_index) AND tier IS NOT NULL AND url_hash NOT IN (SELECT url_hash FROM crawl_queue WHERE status='feed')")
+        db.execute("DELETE FROM page_hint WHERE url NOT IN (SELECT url FROM web_index)")
+        log("pruned %d old documents" % cut)
+
+def main():
+    hf_download()
+    db = sqlite3.connect(DB_PATH)
+    db.row_factory = sqlite3.Row
+    db.executescript(SCHEMA)
+    mins = load_sources(db)
+    apply_demand(db)
+    bot = Polite()
+    # 1) feeds that are due, round robin by domain
+    now = int(time.time())
+    feeds = db.execute("SELECT * FROM crawl_queue WHERE status='feed'").fetchall()
+    due = [f for f in feeds if now - f["last_crawled"] >= mins.get(f["tier"], 360) * 60 - 60]
+    log("%d feeds, %d due" % (len(feeds), len(due)))
+    for f in due:
+        if left() < 40:
+            break
+        process_feed(db, bot, f, mins)
+        db.commit()
+    # 2) article pages, highest priority first
+    pages = crawl_pages(db, bot)
+    prune(db)
+    db.commit()
+    total = db.execute("SELECT count(*) FROM web_index").fetchone()[0]
+    withimg = db.execute("SELECT count(*) FROM web_index WHERE image_url != ''").fetchone()[0]
+    db.execute("INSERT OR REPLACE INTO bot_meta (k,v) VALUES ('last_run', ?)", (time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()),))
+    db.commit()
+    db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    db.execute("VACUUM")
+    db.close()
+    log("pages crawled this run: %d | documents: %d (%d with image) | file %.1f MB" % (pages, total, withimg, os.path.getsize(DB_PATH) / 1e6))
+    ok = hf_upload()
+    sys.exit(0 if ok else 1)
+
+if __name__ == "__main__":
+    main()
