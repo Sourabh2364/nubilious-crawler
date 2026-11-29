@@ -1,20 +1,273 @@
 {
-  "tiers": { "tier1": 15, "tier2": 360, "tier3": 1440 },
-  "note": "minutes between visits per tier. NubiliousBot promotes a feed to tier1 when it publishes a lot and demotes quiet ones. Edit freely; every URL must be a public RSS/Atom feed.",
-  "feeds": [
-    { "url": "https://hnrss.org/frontpage", "tier": "tier1", "category": "tech" },
-    { "url": "https://huggingface.co/blog/feed.xml", "tier": "tier1", "category": "ai" },
-    { "url": "https://rss.arxiv.org/rss/cs.AI", "tier": "tier1", "category": "ai" },
-    { "url": "https://techcrunch.com/feed/", "tier": "tier1", "category": "tech" },
-    { "url": "https://www.theverge.com/rss/index.xml", "tier": "tier1", "category": "tech" },
-    { "url": "https://pib.gov.in/RssMain.aspx?ModId=6&Lang=1&Regid=3", "tier": "tier1", "category": "india" },
-    { "url": "https://www.thehindu.com/news/national/feeder/default.rss", "tier": "tier1", "category": "india" },
-    { "url": "https://indianexpress.com/feed/", "tier": "tier1", "category": "india" },
-    { "url": "https://dev.to/feed", "tier": "tier2", "category": "dev" },
-    { "url": "https://stackoverflow.blog/feed/", "tier": "tier2", "category": "dev" },
-    { "url": "https://www.sciencedaily.com/rss/computers_math/artificial_intelligence.xml", "tier": "tier2", "category": "science" },
-    { "url": "https://www.nasa.gov/feeds/iotd-feed/", "tier": "tier3", "category": "space" },
-    { "url": "https://commons.wikimedia.org/w/api.php?action=featuredfeed&feed=potd&feedformat=atom", "tier": "tier3", "category": "visual" },
-    { "url": "https://en.wikipedia.org/w/api.php?action=featuredfeed&feed=onthisday&feedformat=atom", "tier": "tier3", "category": "reference" }
-  ]
+ "tiers": {
+  "tier1": 15,
+  "tier2": 360,
+  "tier3": 1440
+ },
+ "note": "minutes between visits per tier. 'feeds' = RSS/Atom; 'sitemaps' = newest pages of a site's sitemap; 'sites' = pages found by following links on the same site (max_depth, max_pages, allow = regex). A URL that does not work is logged and skipped. NubiliousBot promotes busy feeds to tier1 and demotes quiet ones.",
+ "feeds": [
+  {
+   "url": "https://hnrss.org/frontpage",
+   "tier": "tier1",
+   "category": "tech"
+  },
+  {
+   "url": "https://huggingface.co/blog/feed.xml",
+   "tier": "tier1",
+   "category": "ai"
+  },
+  {
+   "url": "https://rss.arxiv.org/rss/cs.AI",
+   "tier": "tier1",
+   "category": "ai"
+  },
+  {
+   "url": "https://techcrunch.com/feed/",
+   "tier": "tier1",
+   "category": "tech"
+  },
+  {
+   "url": "https://www.theverge.com/rss/index.xml",
+   "tier": "tier1",
+   "category": "tech"
+  },
+  {
+   "url": "https://pib.gov.in/RssMain.aspx?ModId=6&Lang=1&Regid=3",
+   "tier": "tier1",
+   "category": "india"
+  },
+  {
+   "url": "https://www.thehindu.com/news/national/feeder/default.rss",
+   "tier": "tier1",
+   "category": "india"
+  },
+  {
+   "url": "https://indianexpress.com/feed/",
+   "tier": "tier1",
+   "category": "india"
+  },
+  {
+   "url": "https://dev.to/feed",
+   "tier": "tier2",
+   "category": "dev"
+  },
+  {
+   "url": "https://stackoverflow.blog/feed/",
+   "tier": "tier2",
+   "category": "dev"
+  },
+  {
+   "url": "https://www.sciencedaily.com/rss/computers_math/artificial_intelligence.xml",
+   "tier": "tier2",
+   "category": "science"
+  },
+  {
+   "url": "https://www.nasa.gov/feeds/iotd-feed/",
+   "tier": "tier3",
+   "category": "space"
+  },
+  {
+   "url": "https://commons.wikimedia.org/w/api.php?action=featuredfeed&feed=potd&feedformat=atom",
+   "tier": "tier3",
+   "category": "visual"
+  },
+  {
+   "url": "https://en.wikipedia.org/w/api.php?action=featuredfeed&feed=onthisday&feedformat=atom",
+   "tier": "tier3",
+   "category": "reference"
+  },
+  {
+   "url": "https://feeds.bbci.co.uk/news/rss.xml",
+   "tier": "tier1",
+   "category": "world"
+  },
+  {
+   "url": "https://feeds.bbci.co.uk/hindi/rss.xml",
+   "tier": "tier1",
+   "category": "india"
+  },
+  {
+   "url": "https://feeds.bbci.co.uk/news/technology/rss.xml",
+   "tier": "tier1",
+   "category": "tech"
+  },
+  {
+   "url": "https://feeds.bbci.co.uk/news/science_and_environment/rss.xml",
+   "tier": "tier2",
+   "category": "science"
+  },
+  {
+   "url": "https://www.theguardian.com/world/rss",
+   "tier": "tier1",
+   "category": "world"
+  },
+  {
+   "url": "https://www.aljazeera.com/xml/rss/all.xml",
+   "tier": "tier1",
+   "category": "world"
+  },
+  {
+   "url": "https://feeds.npr.org/1001/rss.xml",
+   "tier": "tier1",
+   "category": "world"
+  },
+  {
+   "url": "https://feeds.feedburner.com/ndtvnews-top-stories",
+   "tier": "tier1",
+   "category": "india"
+  },
+  {
+   "url": "https://timesofindia.indiatimes.com/rssfeedstopstories.cms",
+   "tier": "tier1",
+   "category": "india"
+  },
+  {
+   "url": "https://www.hindustantimes.com/feeds/rss/india-news/rssfeed.xml",
+   "tier": "tier1",
+   "category": "india"
+  },
+  {
+   "url": "https://economictimes.indiatimes.com/rssfeedstopstories.cms",
+   "tier": "tier1",
+   "category": "business"
+  },
+  {
+   "url": "https://www.livemint.com/rss/news",
+   "tier": "tier1",
+   "category": "business"
+  },
+  {
+   "url": "https://www.moneycontrol.com/rss/latestnews.xml",
+   "tier": "tier1",
+   "category": "business"
+  },
+  {
+   "url": "https://www.espncricinfo.com/rss/content/story/feeds/0.xml",
+   "tier": "tier1",
+   "category": "sports"
+  },
+  {
+   "url": "https://www.wired.com/feed/rss",
+   "tier": "tier1",
+   "category": "tech"
+  },
+  {
+   "url": "https://feeds.arstechnica.com/arstechnica/index",
+   "tier": "tier1",
+   "category": "tech"
+  },
+  {
+   "url": "https://www.engadget.com/rss.xml",
+   "tier": "tier1",
+   "category": "tech"
+  },
+  {
+   "url": "https://www.gsmarena.com/rss-news-reviews.php3",
+   "tier": "tier1",
+   "category": "gadgets"
+  },
+  {
+   "url": "https://www.technologyreview.com/feed/",
+   "tier": "tier2",
+   "category": "ai"
+  },
+  {
+   "url": "https://openai.com/news/rss.xml",
+   "tier": "tier2",
+   "category": "ai"
+  },
+  {
+   "url": "https://blog.google/technology/ai/rss/",
+   "tier": "tier2",
+   "category": "ai"
+  },
+  {
+   "url": "https://github.blog/feed/",
+   "tier": "tier2",
+   "category": "dev"
+  },
+  {
+   "url": "https://www.freecodecamp.org/news/rss/",
+   "tier": "tier2",
+   "category": "dev"
+  },
+  {
+   "url": "https://realpython.com/atom.xml",
+   "tier": "tier2",
+   "category": "dev"
+  },
+  {
+   "url": "https://css-tricks.com/feed/",
+   "tier": "tier2",
+   "category": "dev"
+  },
+  {
+   "url": "https://www.smashingmagazine.com/feed/",
+   "tier": "tier2",
+   "category": "dev"
+  },
+  {
+   "url": "https://developer.mozilla.org/en-US/blog/rss.xml",
+   "tier": "tier2",
+   "category": "dev"
+  },
+  {
+   "url": "https://blog.cloudflare.com/rss/",
+   "tier": "tier2",
+   "category": "dev"
+  },
+  {
+   "url": "https://www.nature.com/nature.rss",
+   "tier": "tier2",
+   "category": "science"
+  },
+  {
+   "url": "https://www.sciencenews.org/feed",
+   "tier": "tier2",
+   "category": "science"
+  },
+  {
+   "url": "https://phys.org/rss-feed/",
+   "tier": "tier2",
+   "category": "science"
+  },
+  {
+   "url": "https://www.nasa.gov/news-release/feed/",
+   "tier": "tier2",
+   "category": "space"
+  },
+  {
+   "url": "https://www.who.int/rss-feeds/news-english.xml",
+   "tier": "tier2",
+   "category": "health"
+  }
+ ],
+ "sitemaps": [
+  {
+   "url": "https://www.bbc.com/sitemaps/https-sitemap-com-news-1.xml",
+   "tier": "tier1",
+   "max_urls": 80
+  },
+  {
+   "url": "https://www.theguardian.com/sitemaps/news.xml",
+   "tier": "tier1",
+   "max_urls": 80
+  }
+ ],
+ "sites": [
+  {
+   "url": "https://en.wikipedia.org/wiki/Portal:Current_events",
+   "tier": "tier3",
+   "max_depth": 1,
+   "max_pages": 300,
+   "allow": "^https://en\\.wikipedia\\.org/wiki/[^:?#]+$"
+  },
+  {
+   "url": "https://docs.python.org/3/whatsnew/",
+   "tier": "tier3",
+   "max_depth": 1,
+   "max_pages": 120,
+   "allow": "^https://docs\\.python\\.org/3/"
+  }
+ ]
 }

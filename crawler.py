@@ -7,7 +7,8 @@ Env:  HF_TOKEN (write)   HF_SEARCH_REPO (e.g. Saura123/nubilious-search-index)  
       NBOT_MAX_DOCS (default 50000)  NBOT_DOMAIN_DELAY (default 3, seconds)  NBOT_SKIP_UPLOAD=1 / NBOT_SKIP_DOWNLOAD=1 (tests)
       HF_ENDPOINT (tests only)
 """
-import hashlib, json, os, re, sqlite3, sys, time
+import hashlib, json, os, re, sqlite3, sys, threading, time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from collections import defaultdict, deque
 from urllib import robotparser
 from urllib.parse import urljoin, urlparse
@@ -30,6 +31,7 @@ DEMAND = env("NBOT_DEMAND", os.path.join(HERE, "demand_queries.json"))
 MAX_RUNTIME = int(env("MAX_RUNTIME_SEC", "240"))
 MAX_DOCS = int(env("NBOT_MAX_DOCS", "50000"))
 DOMAIN_DELAY = float(env("NBOT_DOMAIN_DELAY", "3"))
+WORKERS = int(env("NBOT_WORKERS", "8"))
 HF_REPO = env("HF_SEARCH_REPO")
 HF_TOKEN = env("HF_TOKEN")
 HF_BASE = env("HF_ENDPOINT", "https://huggingface.co").rstrip("/")
@@ -59,6 +61,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS web_index USING fts5(
 CREATE TABLE IF NOT EXISTS feed_stats (url TEXT PRIMARY KEY, new_last INTEGER NOT NULL DEFAULT 0, empty_runs INTEGER NOT NULL DEFAULT 0, category TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS page_hint (url TEXT PRIMARY KEY, title TEXT, summary TEXT, image TEXT, image_alt TEXT, published TEXT);
 CREATE TABLE IF NOT EXISTS bot_meta (k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS link_depth (url TEXT PRIMARY KEY, depth INTEGER NOT NULL DEFAULT 0);
 """
 
 def h(url):
@@ -114,6 +117,14 @@ class Polite:
         self.s.headers.update({"User-Agent": UA, "Accept": "text/html,application/xhtml+xml,application/xml,application/rss+xml,application/atom+xml;q=0.9,*/*;q=0.5"})
         self.last = defaultdict(float)
         self.robots = {}
+        self.locks = {}
+        self.mk = threading.Lock()
+
+    def lock(self, domain):
+        with self.mk:
+            if domain not in self.locks:
+                self.locks[domain] = threading.Lock()
+            return self.locks[domain]
 
     def wait(self, domain):
         gap = DOMAIN_DELAY - (time.time() - self.last[domain])
@@ -147,18 +158,19 @@ class Polite:
 
     def get(self, url, etag=None, lastmod=None):
         dom = urlparse(url).netloc
-        if not self.wait(dom):
-            return None
-        headers = {}
-        if etag: headers["If-None-Match"] = etag
-        if lastmod: headers["If-Modified-Since"] = lastmod
-        try:
-            r = self.s.get(url, headers=headers, timeout=15, allow_redirects=True)
-        except Exception as e:
+        with self.lock(dom):                   # one request at a time per site, at least DOMAIN_DELAY apart; different sites run in parallel
+            if not self.wait(dom):
+                return None
+            headers = {}
+            if etag: headers["If-None-Match"] = etag
+            if lastmod: headers["If-Modified-Since"] = lastmod
+            try:
+                r = self.s.get(url, headers=headers, timeout=15, allow_redirects=True)
+            except Exception as e:
+                self.last[dom] = time.time()
+                return ("error", str(e))
             self.last[dom] = time.time()
-            return ("error", str(e))
-        self.last[dom] = time.time()
-        return ("ok", r)
+            return ("ok", r)
 
 # ---------------------------------------------------------------- extraction
 BAD_IMG = re.compile(r"(icon|logo|avatar|pixel|1x1|sprite|badge|tracking|spacer|blank)", re.I)
@@ -207,6 +219,11 @@ def extract_page(html, page_url):
     if og_t and og_t.get("content"):
         title = og_t["content"].strip()
     img, alt = extract_hero_image(soup, page_url, title)
+    links = []
+    for a in soup.find_all("a", href=True)[:400]:
+        hr = urljoin(page_url, a["href"].strip()).split("#")[0]
+        if hr.startswith("http") and len(hr) < 300:
+            links.append(hr)
     pub = ""
     for k in ({"property": "article:published_time"}, {"name": "date"}, {"itemprop": "datePublished"}):
         t = soup.find("meta", attrs=k)
@@ -230,7 +247,7 @@ def extract_page(html, page_url):
         if len(tx) > 30:
             parts.append(tx)
     text = re.sub(r"\s+", " ", " ".join(parts)).strip()[:4000]
-    return {"title": title[:300], "content": text, "image_url": img, "image_alt": alt, "published": pub}
+    return {"title": title[:300], "content": text, "image_url": img, "image_alt": alt, "published": pub, "links": links}
 
 def entry_image(e, page_url):
     for k in ("media_content", "media_thumbnail"):
@@ -270,6 +287,73 @@ def load_sources(db):
                    (h(u), u, urlparse(u).netloc, f.get("tier", "tier2"), 5.0))
         db.execute("INSERT OR IGNORE INTO feed_stats (url, category) VALUES (?,?)", (u, f.get("category", "")))
     return mins
+
+SITES = {}      # domain -> {"max_depth", "max_pages", "allow"}: sites NubiliousBot may follow links on (set in sources.json "sites")
+
+def load_sites(db, cfg):
+    for site in cfg.get("sites", []):
+        u = site["url"]; d = urlparse(u).netloc
+        SITES[d] = {"max_depth": int(site.get("max_depth", 1)), "max_pages": int(site.get("max_pages", 200)), "allow": re.compile(site["allow"]) if site.get("allow") else None}
+        queue_add(db, u, site.get("tier", "tier3"), 3.0)
+        db.execute("INSERT OR IGNORE INTO link_depth (url, depth) VALUES (?, 0)", (u,))
+    for sm in cfg.get("sitemaps", []):
+        u = sm["url"]
+        db.execute("INSERT OR IGNORE INTO crawl_queue (url_hash, url, domain, tier, priority_score, status) VALUES (?,?,?,?,?, 'sitemap')",
+                   (h(u), u, urlparse(u).netloc, sm.get("tier", "tier3"), float(sm.get("max_urls", 150))))
+
+def follow_links(db, url, links):
+    d = urlparse(url).netloc; cfg = SITES.get(d)
+    if not cfg:
+        return 0
+    row = db.execute("SELECT depth FROM link_depth WHERE url=?", (url,)).fetchone()
+    depth = row["depth"] if row else 0
+    if depth >= cfg["max_depth"]:
+        return 0
+    have = db.execute("SELECT count(*) FROM crawl_queue WHERE domain=? AND status IN ('pending','indexed')", (d,)).fetchone()[0]
+    added = 0
+    for lk in links:
+        if have + added >= cfg["max_pages"]:
+            break
+        if urlparse(lk).netloc != d or (cfg["allow"] and not cfg["allow"].search(lk)):
+            continue
+        if re.search(r"\.(jpg|jpeg|png|gif|webp|svg|pdf|zip|mp4|mp3|css|js|xml)(\?|$)", lk, re.I):
+            continue
+        if db.execute("SELECT 1 FROM crawl_queue WHERE url_hash=?", (h(lk),)).fetchone():
+            continue
+        queue_add(db, lk, "tier3", 1.0)
+        db.execute("INSERT OR IGNORE INTO link_depth (url, depth) VALUES (?, ?)", (lk, depth + 1))
+        added += 1
+    return added
+
+def process_sitemap(db, bot, row, mins):
+    url = row["url"]; now = int(time.time()); cap = int(row["priority_score"]) or 150
+    res = bot.get(url)
+    if res is None:
+        return
+    db.execute("UPDATE crawl_queue SET last_crawled=? WHERE url=?", (now, url))
+    if res[0] == "error" or res[1].status_code != 200:
+        log("sitemap failed:", url, res[1] if res[0] == "error" else res[1].status_code); return
+    xml = res[1].text
+    pages = []
+    if "<sitemapindex" in xml:                          # a list of sitemaps: take the first few
+        for sub in re.findall(r"<loc>\s*(.*?)\s*</loc>", xml)[:3]:
+            r2 = bot.get(sub)
+            if r2 and r2[0] == "ok" and r2[1].status_code == 200:
+                pages += re.findall(r"<url>(.*?)</url>", r2[1].text, re.S)
+    else:
+        pages = re.findall(r"<url>(.*?)</url>", xml, re.S)
+    items = []
+    for blk in pages:
+        m = re.search(r"<loc>\s*(.*?)\s*</loc>", blk, re.S)
+        lm = re.search(r"<lastmod>\s*(.*?)\s*</lastmod>", blk, re.S)
+        if m and m.group(1).startswith("http"):
+            items.append((lm.group(1) if lm else "", m.group(1).replace("&amp;", "&")))
+    items.sort(reverse=True)                            # newest first
+    n = 0
+    for lm, lk in items[:cap]:
+        if not db.execute("SELECT 1 FROM crawl_queue WHERE url_hash=?", (h(lk),)).fetchone():
+            queue_add(db, lk, row["tier"], 1.5); n += 1
+    log("sitemap ok: %s (+%d pages queued)" % (url, n))
 
 def process_feed(db, bot, row, mins):
     url, tier = row["url"], row["tier"]
@@ -314,6 +398,40 @@ def process_feed(db, bot, row, mins):
     log("feed ok: %s (+%d new)%s" % (url, new, " -> " + new_tier if new_tier != tier else ""))
 
 # ---------------------------------------------------------------- demand (what LEPSA users search for)
+def lepsa_demand():
+    """Topics LEPSA users asked that the index could not answer (LEPSA_DEMAND_URL + LEPSA_CRON_KEY from the repo secrets). Optional."""
+    base, key = env("LEPSA_DEMAND_URL"), env("LEPSA_CRON_KEY")
+    if not base or not key:
+        return []
+    try:
+        r = requests.get(base, params={"key": key}, headers={"User-Agent": UA}, timeout=25)
+        j = r.json() if r.status_code == 200 else {}
+        qs = [str(q).strip() for q in (j.get("queries") or []) if str(q).strip()]
+        log("LEPSA asked for %d topics" % len(qs))
+        return qs[:40]
+    except Exception as e:
+        log("demand fetch failed (%s): continuing without" % e)
+        return []
+
+WIKI_API = env("NBOT_WIKI_API", "https://en.wikipedia.org/w/api.php")
+
+def queue_wikipedia(db, topics):
+    """Each wanted topic: the top Wikipedia article(s) go to the front of the queue (their lead picture is read from og:image)."""
+    n = 0
+    for t in topics:
+        if left() < 60:
+            break
+        try:
+            r = requests.get(WIKI_API, params={"action": "opensearch", "search": t, "limit": 2, "namespace": 0, "format": "json"}, headers={"User-Agent": UA}, timeout=10)
+            urls = r.json()[3] if r.status_code == 200 else []
+        except Exception:
+            urls = []
+        for u in urls[:2]:
+            if u.startswith("http") and not db.execute("SELECT 1 FROM crawl_queue WHERE url_hash=?", (h(u),)).fetchone():
+                queue_add(db, u, "tier3", 30.0); n += 1
+        time.sleep(1)
+    log("%d Wikipedia pages queued for wanted topics" % n)
+
 def apply_demand(db):
     if not os.path.exists(DEMAND):
         return
@@ -335,62 +453,70 @@ def apply_demand(db):
     log("demand queries applied (%d queue rows boosted)" % n)
 
 # ---------------------------------------------------------------- pages
+def fetch_task(bot, r):
+    if left() <= 6:
+        return (r, "skip", None)
+    if not bot.allowed(r["url"]):
+        return (r, "robots", None)
+    return (r, "res", bot.get(r["url"], r["etag"], r["last_modified"]))
+
 def crawl_pages(db, bot):
+    """Pages of different sites are fetched in parallel (WORKERS threads); every single site still gets one request per DOMAIN_DELAY seconds."""
     done = 0
     while left() > 6:
-        rows = db.execute("SELECT * FROM crawl_queue WHERE status='pending' ORDER BY priority_score DESC, last_crawled ASC LIMIT 400").fetchall()
+        rows = db.execute("SELECT * FROM crawl_queue WHERE status='pending' ORDER BY priority_score DESC, last_crawled ASC LIMIT 300").fetchall()
         if not rows:
             break
-        # round robin between domains so no single site is hit twice in a row
         by = defaultdict(deque)
         for r in rows:
             by[r["domain"]].append(r)
         order = []
-        while any(by.values()):
+        while any(by.values()):                           # round robin between sites
             for d in list(by):
                 if by[d]:
                     order.append(by[d].popleft())
         progressed = False
-        for r in order:
-            if left() <= 6:
-                break
-            url = r["url"]
-            now = int(time.time())
-            if not bot.allowed(url):
-                db.execute("UPDATE crawl_queue SET status='blocked', last_crawled=? WHERE url=?", (now, url))
-                db.execute("DELETE FROM web_index WHERE url = ?", (url,))      # robots.txt says no: it is not kept in the index either
-                db.execute("DELETE FROM page_hint WHERE url = ?", (url,)); continue
-            res = bot.get(url, r["etag"], r["last_modified"])
-            if res is None:
-                continue                       # not enough time left for this domain's delay
-            progressed = True
-            hint = db.execute("SELECT * FROM page_hint WHERE url=?", (url,)).fetchone()
-            if res[0] == "error" or res[1].status_code >= 400:
-                fc = r["fail_count"] + 1
-                # after 3 failures the page is given up ("blocked"); its feed text, if any, stays searchable
-                db.execute("UPDATE crawl_queue SET fail_count=?, last_crawled=?, status=? WHERE url=?", (fc, now, "pending" if fc < 3 else "blocked", url))
-                continue
-            resp = res[1]
-            if resp.status_code == 304:
-                db.execute("UPDATE crawl_queue SET status='indexed', last_crawled=? WHERE url=?", (now, url)); continue
-            ctype = resp.headers.get("Content-Type", "")
-            if "html" not in ctype.lower():
-                db.execute("UPDATE crawl_queue SET status='indexed', last_crawled=? WHERE url=?", (now, url)); continue
-            doc = extract_page(resp.text, resp.url)
-            if hint:                           # fill gaps from the feed
-                doc["title"] = doc["title"] or hint["title"]
-                if len(doc["content"]) < 200 and hint["summary"]:
-                    doc["content"] = (doc["content"] + " " + hint["summary"]).strip()[:4000]
-                if not doc["image_url"] and hint["image"]:
-                    doc["image_url"], doc["image_alt"] = hint["image"], hint["image_alt"] or doc["title"]
-                doc["published"] = doc["published"] or hint["published"]
-            if doc["title"] and (doc["content"] or doc["image_url"]):
-                upsert_doc(db, url, doc)
-            db.execute("UPDATE crawl_queue SET etag=?, last_modified=?, last_crawled=?, fail_count=0, status='indexed' WHERE url=?",
-                       (resp.headers.get("ETag"), resp.headers.get("Last-Modified"), now, url))
-            done += 1
-            if done % 20 == 0:
-                db.commit()
+        with ThreadPoolExecutor(max_workers=WORKERS) as ex:
+            futs = [ex.submit(fetch_task, bot, r) for r in order]
+            for f in as_completed(futs):
+                r, kind, res = f.result()
+                url = r["url"]; now = int(time.time())
+                if kind == "skip":
+                    continue
+                if kind == "robots":
+                    db.execute("UPDATE crawl_queue SET status='blocked', last_crawled=? WHERE url=?", (now, url))
+                    db.execute("DELETE FROM web_index WHERE url = ?", (url,))      # robots.txt says no: it is not kept in the index either
+                    db.execute("DELETE FROM page_hint WHERE url = ?", (url,)); continue
+                if res is None:
+                    continue
+                progressed = True
+                hint = db.execute("SELECT * FROM page_hint WHERE url=?", (url,)).fetchone()
+                if res[0] == "error" or res[1].status_code >= 400:
+                    fc = r["fail_count"] + 1
+                    # after 3 failures the page is given up ("blocked"); its feed text, if any, stays searchable
+                    db.execute("UPDATE crawl_queue SET fail_count=?, last_crawled=?, status=? WHERE url=?", (fc, now, "pending" if fc < 3 else "blocked", url))
+                    continue
+                resp = res[1]
+                if resp.status_code == 304:
+                    db.execute("UPDATE crawl_queue SET status='indexed', last_crawled=? WHERE url=?", (now, url)); continue
+                if "html" not in resp.headers.get("Content-Type", "").lower():
+                    db.execute("UPDATE crawl_queue SET status='indexed', last_crawled=? WHERE url=?", (now, url)); continue
+                doc = extract_page(resp.text, resp.url)
+                if hint:                           # fill gaps from the feed
+                    doc["title"] = doc["title"] or hint["title"]
+                    if len(doc["content"]) < 200 and hint["summary"]:
+                        doc["content"] = (doc["content"] + " " + hint["summary"]).strip()[:4000]
+                    if not doc["image_url"] and hint["image"]:
+                        doc["image_url"], doc["image_alt"] = hint["image"], hint["image_alt"] or doc["title"]
+                    doc["published"] = doc["published"] or hint["published"]
+                if doc["title"] and (doc["content"] or doc["image_url"]):
+                    upsert_doc(db, url, doc)
+                follow_links(db, url, doc.get("links", []))
+                db.execute("UPDATE crawl_queue SET etag=?, last_modified=?, last_crawled=?, fail_count=0, status='indexed' WHERE url=?",
+                           (resp.headers.get("ETag"), resp.headers.get("Last-Modified"), now, url))
+                done += 1
+                if done % 20 == 0:
+                    db.commit()
         if not progressed:
             break
     return done
@@ -410,6 +536,11 @@ def main():
     db.row_factory = sqlite3.Row
     db.executescript(SCHEMA)
     mins = load_sources(db)
+    load_sites(db, json.load(open(SOURCES, encoding="utf-8")))
+    wanted = lepsa_demand()
+    if wanted:
+        queue_wikipedia(db, wanted)
+        db.commit()
     apply_demand(db)
     bot = Polite()
     # 1) feeds that are due, round robin by domain
@@ -422,6 +553,12 @@ def main():
             break
         process_feed(db, bot, f, mins)
         db.commit()
+    for sm in db.execute("SELECT * FROM crawl_queue WHERE status='sitemap'").fetchall():     # sitemaps: once per tier interval
+        if left() < 40:
+            break
+        if now - sm["last_crawled"] >= mins.get(sm["tier"], 1440) * 60 - 60:
+            process_sitemap(db, bot, sm, mins)
+            db.commit()
     # 2) article pages, highest priority first
     pages = crawl_pages(db, bot)
     prune(db)
