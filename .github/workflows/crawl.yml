@@ -11,7 +11,7 @@ permissions:
 jobs:
   crawl:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -23,5 +23,7 @@ jobs:
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           HF_SEARCH_REPO: ${{ secrets.HF_SEARCH_REPO }}
-          MAX_RUNTIME_SEC: '240'
+          MAX_RUNTIME_SEC: '420'
+          LEPSA_DEMAND_URL: ${{ secrets.LEPSA_DEMAND_URL }}
+          LEPSA_CRON_KEY: ${{ secrets.LEPSA_CRON_KEY }}
         run: python crawler.py
