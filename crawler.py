@@ -452,6 +452,40 @@ def apply_demand(db):
                 db.execute("UPDATE crawl_queue SET priority_score = priority_score + 2 WHERE url=? AND status IN ('pending','indexed')", (u,))
     log("demand queries applied (%d queue rows boosted)" % n)
 
+
+# ---------------------------------------------------------------- what the world is reading (Wikipedia top pages, no key)
+TOPVIEWS = env("NBOT_TOPVIEWS_URL", "https://wikimedia.org/api/rest_v1/metrics/pageviews/top/{lang}.wikipedia/all-access/{y}/{m}/{d}")
+SKIP_TITLES = re.compile(r"^(Main_Page|Special:|Wikipedia:|Portal:|File:|Help:|Category:|Talk:|Template:|-$)", re.I)
+
+def queue_top_wikipedia(db, limit=60):
+    """The most read Wikipedia articles of yesterday (English + Hindi) go to the queue, so what many people ask about is already in the index.
+    Runs at most once every 12 hours (bot_meta). Pictures come from each page's og:image like any other page."""
+    row = db.execute("SELECT v FROM bot_meta WHERE k='top_wiki_run'").fetchone()
+    if row and time.time() - float(row["v"]) < 12 * 3600:
+        return 0
+    d = time.gmtime(time.time() - 86400 * 2)
+    n = 0
+    for lang in ("en", "hi"):
+        try:
+            r = requests.get(TOPVIEWS.format(lang=lang, y=time.strftime("%Y", d), m=time.strftime("%m", d), d=time.strftime("%d", d)), headers={"User-Agent": UA}, timeout=15)
+            arts = (r.json().get("items") or [{}])[0].get("articles", []) if r.status_code == 200 else []
+        except Exception as e:
+            log("top wikipedia (%s) failed: %s" % (lang, e)); arts = []
+        k = 0
+        for a in arts:
+            t = str(a.get("article", ""))
+            if not t or SKIP_TITLES.search(t):
+                continue
+            u = "https://%s.wikipedia.org/wiki/%s" % (lang, t)
+            if not db.execute("SELECT 1 FROM crawl_queue WHERE url_hash=?", (h(u),)).fetchone():
+                queue_add(db, u, "tier3", 8.0); n += 1
+            k += 1
+            if k >= limit:
+                break
+    db.execute("INSERT OR REPLACE INTO bot_meta (k,v) VALUES ('top_wiki_run', ?)", (str(time.time()),))
+    log("%d top Wikipedia pages queued" % n)
+    return n
+
 # ---------------------------------------------------------------- pages
 def fetch_task(bot, r):
     if left() <= 6:
@@ -541,6 +575,11 @@ def main():
     if wanted:
         queue_wikipedia(db, wanted)
         db.commit()
+    try:
+        queue_top_wikipedia(db)
+        db.commit()
+    except Exception as e:
+        log('top wikipedia skipped:', e)
     apply_demand(db)
     bot = Polite()
     # 1) feeds that are due, round robin by domain
