@@ -293,7 +293,13 @@ SITES = {}      # domain -> {"max_depth", "max_pages", "allow"}: sites Nubilious
 def load_sites(db, cfg):
     for site in cfg.get("sites", []):
         u = site["url"]; d = urlparse(u).netloc
-        SITES[d] = {"max_depth": int(site.get("max_depth", 1)), "max_pages": int(site.get("max_pages", 200)), "allow": re.compile(site["allow"]) if site.get("allow") else None}
+        prev = SITES.get(d)
+        if prev:      # several entries on one domain (e.g. many Wikipedia portals): add their page budgets, accept any of their patterns
+            prev["max_pages"] += int(site.get("max_pages", 200))
+            if site.get("allow") and prev["allow"] is not None and prev["allow"].pattern != site["allow"]:
+                prev["allow"] = re.compile("(?:" + prev["allow"].pattern + ")|(?:" + site["allow"] + ")")
+        else:
+            SITES[d] = {"max_depth": int(site.get("max_depth", 1)), "max_pages": int(site.get("max_pages", 200)), "allow": re.compile(site["allow"]) if site.get("allow") else None}
         queue_add(db, u, site.get("tier", "tier3"), 3.0)
         db.execute("INSERT OR IGNORE INTO link_depth (url, depth) VALUES (?, 0)", (u,))
     for sm in cfg.get("sitemaps", []):

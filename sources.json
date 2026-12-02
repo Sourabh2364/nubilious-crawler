@@ -240,6 +240,182 @@
    "url": "https://www.who.int/rss-feeds/news-english.xml",
    "tier": "tier2",
    "category": "health"
+  },
+  {
+   "url": "https://feeds.reuters.com/reuters/topNews",
+   "tier": "tier1"
+  },
+  {
+   "url": "https://rss.nytimes.com/services/xml/rss/nyt/World.xml",
+   "tier": "tier1"
+  },
+  {
+   "url": "https://rss.nytimes.com/services/xml/rss/nyt/Technology.xml",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.cnbc.com/id/100003114/device/rss/rss.html",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.economist.com/finance-and-economics/rss.xml",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.dw.com/en/top-stories/s-9097/rss",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.france24.com/en/rss",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.abc.net.au/news/feed/51120/rss.xml",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.japantimes.co.jp/feed/",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.straitstimes.com/news/world/rss.xml",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.scientificamerican.com/platform/syndication/rss/",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.sciencedaily.com/rss/all.xml",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.quantamagazine.org/feed/",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://rss.arxiv.org/rss/cs.LG",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://rss.arxiv.org/rss/cs.CL",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://rss.arxiv.org/rss/cs.SE",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://rss.arxiv.org/rss/physics",
+   "tier": "tier3"
+  },
+  {
+   "url": "https://blog.rust-lang.org/feed.xml",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://go.dev/blog/feed.atom",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://nodejs.org/en/feed/blog.xml",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://react.dev/rss.xml",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://blog.python.org/feeds/posts/default",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.php.net/feed.atom",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://kotlinlang.org/rss.xml",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://aws.amazon.com/blogs/aws/feed/",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://devblogs.microsoft.com/landingpage/feed/",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://engineering.fb.com/feed/",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://netflixtechblog.com/feed",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.docker.com/blog/feed/",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.anthropic.com/rss.xml",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://deepmind.google/blog/rss.xml",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://ai.meta.com/blog/rss/",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://lobste.rs/rss",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.reddit.com/r/programming/.rss",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.reddit.com/r/MachineLearning/.rss",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.cdc.gov/media/rss.xml",
+   "tier": "tier3"
+  },
+  {
+   "url": "https://www.bbc.co.uk/sport/rss.xml",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.skysports.com/rss/12040",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.espn.com/espn/rss/news",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.polygon.com/rss/index.xml",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.theregister.com/headlines.atom",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.zdnet.com/news/rss.xml",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://9to5google.com/feed/",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://9to5mac.com/feed/",
+   "tier": "tier2"
   }
  ],
  "sitemaps": [
@@ -268,6 +444,132 @@
    "max_depth": 1,
    "max_pages": 120,
    "allow": "^https://docs\\.python\\.org/3/"
+  },
+  {
+   "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript",
+   "tier": "tier3",
+   "max_depth": 1,
+   "max_pages": 150,
+   "allow": "^https://developer\\.mozilla\\.org/en-US/docs/Web/(JavaScript|HTML|CSS|API)/"
+  },
+  {
+   "url": "https://nodejs.org/docs/latest/api/",
+   "tier": "tier3",
+   "max_depth": 1,
+   "max_pages": 150,
+   "allow": "^https://nodejs\\.org/docs/latest/api/"
+  },
+  {
+   "url": "https://react.dev/reference/react",
+   "tier": "tier3",
+   "max_depth": 1,
+   "max_pages": 150,
+   "allow": "^https://react\\.dev/(reference|learn)/"
+  },
+  {
+   "url": "https://docs.python.org/3/library/",
+   "tier": "tier3",
+   "max_depth": 1,
+   "max_pages": 150,
+   "allow": "^https://docs\\.python\\.org/3/(library|tutorial|reference)/"
+  },
+  {
+   "url": "https://www.php.net/manual/en/langref.php",
+   "tier": "tier3",
+   "max_depth": 1,
+   "max_pages": 150,
+   "allow": "^https://www\\.php\\.net/manual/en/"
+  },
+  {
+   "url": "https://vitejs.dev/guide/",
+   "tier": "tier3",
+   "max_depth": 1,
+   "max_pages": 150,
+   "allow": "^https://vitejs\\.dev/(guide|config)/"
+  },
+  {
+   "url": "https://expressjs.com/en/guide/routing.html",
+   "tier": "tier3",
+   "max_depth": 1,
+   "max_pages": 150,
+   "allow": "^https://expressjs\\.com/en/(guide|api|starter)"
+  },
+  {
+   "url": "https://tailwindcss.com/docs/installation",
+   "tier": "tier3",
+   "max_depth": 1,
+   "max_pages": 150,
+   "allow": "^https://tailwindcss\\.com/docs/"
+  },
+  {
+   "url": "https://docs.docker.com/get-started/",
+   "tier": "tier3",
+   "max_depth": 1,
+   "max_pages": 150,
+   "allow": "^https://docs\\.docker\\.com/(get-started|reference|build)/"
+  },
+  {
+   "url": "https://git-scm.com/docs",
+   "tier": "tier3",
+   "max_depth": 1,
+   "max_pages": 150,
+   "allow": "^https://git-scm\\.com/docs/"
+  },
+  {
+   "url": "https://kubernetes.io/docs/concepts/",
+   "tier": "tier3",
+   "max_depth": 1,
+   "max_pages": 150,
+   "allow": "^https://kubernetes\\.io/docs/(concepts|tasks)/"
+  },
+  {
+   "url": "https://www.postgresql.org/docs/current/sql-commands.html",
+   "tier": "tier3",
+   "max_depth": 1,
+   "max_pages": 150,
+   "allow": "^https://www\\.postgresql\\.org/docs/current/"
+  },
+  {
+   "url": "https://en.wikipedia.org/wiki/Portal:Technology",
+   "tier": "tier3",
+   "max_depth": 1,
+   "max_pages": 150,
+   "allow": "^https://en\\.wikipedia\\.org/wiki/[^:?#]+$"
+  },
+  {
+   "url": "https://en.wikipedia.org/wiki/Portal:Science",
+   "tier": "tier3",
+   "max_depth": 1,
+   "max_pages": 150,
+   "allow": "^https://en\\.wikipedia\\.org/wiki/[^:?#]+$"
+  },
+  {
+   "url": "https://en.wikipedia.org/wiki/Portal:History",
+   "tier": "tier3",
+   "max_depth": 1,
+   "max_pages": 150,
+   "allow": "^https://en\\.wikipedia\\.org/wiki/[^:?#]+$"
+  },
+  {
+   "url": "https://en.wikipedia.org/wiki/Portal:Mathematics",
+   "tier": "tier3",
+   "max_depth": 1,
+   "max_pages": 150,
+   "allow": "^https://en\\.wikipedia\\.org/wiki/[^:?#]+$"
+  },
+  {
+   "url": "https://en.wikipedia.org/wiki/Portal:Geography",
+   "tier": "tier3",
+   "max_depth": 1,
+   "max_pages": 150,
+   "allow": "^https://en\\.wikipedia\\.org/wiki/[^:?#]+$"
+  },
+  {
+   "url": "https://en.wikipedia.org/wiki/Portal:Health_and_fitness",
+   "tier": "tier3",
+   "max_depth": 1,
+   "max_pages": 150,
+   "allow": "^https://en\\.wikipedia\\.org/wiki/[^:?#]+$"
   }
  ]
 }
