@@ -416,6 +416,102 @@
   {
    "url": "https://9to5mac.com/feed/",
    "tier": "tier2"
+  },
+  {
+   "url": "https://www.nasa.gov/feed/",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://earthobservatory.nasa.gov/feeds/earth-observatory.rss",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.livescience.com/feeds/all",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.space.com/feeds/all",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.sciencealert.com/feed",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.newscientist.com/feed/home/",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.smithsonianmag.com/rss/history/",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.smithsonianmag.com/rss/science-nature/",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.smithsonianmag.com/rss/travel/",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.openculture.com/feed",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://aeon.co/feed.rss",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.atlasobscura.com/feeds/latest",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.health.harvard.edu/blog/feed",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.investopedia.com/feedbuilder/feed/getfeed/?feedName=rss_headline",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.nationalgeographic.com/pages/feed",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.treehugger.com/feeds/",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.gardeningknowhow.com/feed",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.bonappetit.com/feed/rss",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.seriouseats.com/feeds/serious-eats",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.archdaily.com/feed",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.dezeen.com/feed/",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://petapixel.com/feed/",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.motorauthority.com/rss.xml",
+   "tier": "tier2"
+  },
+  {
+   "url": "https://www.autocar.co.uk/rss",
+   "tier": "tier2"
   }
  ],
  "sitemaps": [
@@ -571,5 +667,20 @@
    "max_pages": 150,
    "allow": "^https://en\\.wikipedia\\.org/wiki/[^:?#]+$"
   }
+ ],
+ "wiki_lists": [
+  "Wikipedia:Vital_articles/Level/3",
+  "Wikipedia:Vital_articles/Level/4/People",
+  "Wikipedia:Vital_articles/Level/4/History",
+  "Wikipedia:Vital_articles/Level/4/Geography",
+  "Wikipedia:Vital_articles/Level/4/Arts",
+  "Wikipedia:Vital_articles/Level/4/Philosophy_and_religion",
+  "Wikipedia:Vital_articles/Level/4/Everyday_life",
+  "Wikipedia:Vital_articles/Level/4/Society_and_social_sciences",
+  "Wikipedia:Vital_articles/Level/4/Biological_and_health_sciences",
+  "Wikipedia:Vital_articles/Level/4/Physical_sciences",
+  "Wikipedia:Vital_articles/Level/4/Technology",
+  "Wikipedia:Vital_articles/Level/4/Mathematics",
+  "Wikipedia:Featured_articles"
  ]
 }

@@ -11,7 +11,7 @@ import hashlib, json, os, re, sqlite3, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from collections import defaultdict, deque
 from urllib import robotparser
-from urllib.parse import urljoin, urlparse
+from urllib.parse import quote, unquote, urljoin, urlparse
 
 import feedparser
 import requests
@@ -175,6 +175,15 @@ class Polite:
 # ---------------------------------------------------------------- extraction
 BAD_IMG = re.compile(r"(icon|logo|avatar|pixel|1x1|sprite|badge|tracking|spacer|blank)", re.I)
 
+# Pictures are kept only from sites whose pictures are free to show (open licence / public domain / free libraries), and never drawings or logos.
+# A news site's own photos are not stored any more. NBOT_IMAGES_ANY=1 brings the old "any site" behaviour back.
+OPEN_IMG = re.compile(r"(^|\.)(wikimedia\.org|wikipedia\.org|wikivoyage\.org|wikibooks\.org|nasa\.gov|esa\.int|noaa\.gov|usgs\.gov|nih\.gov|cdc\.gov|loc\.gov|si\.edu|nps\.gov|unsplash\.com|pexels\.com|pixabay\.com|staticflickr\.com|europeana\.eu)$", re.I)
+BAD_PHOTO = re.compile(r"(cartoon|illustration|vector|clipart|clip-art|emoji|sticker|drawing|sketch|anime|infographic|diagram|chart|flag_of|flag-of|coat_of_arms|coat-of-arms|\bmap\b|_map|map_|locator|seal_of|wordmark|signature|stub|poster|screenshot|meme|comic|pictogram|symbol)", re.I)
+def img_open(u, base=""):
+    if env("NBOT_IMAGES_ANY") == "1":
+        return True
+    return bool(OPEN_IMG.search(urlparse(u).netloc or "")) or bool(base and OPEN_IMG.search(urlparse(base).netloc or ""))
+
 def clean_img(base, raw):
     if not raw:
         return ""
@@ -182,7 +191,9 @@ def clean_img(base, raw):
     if not u.startswith("https://") or len(u) > 600:
         return ""
     path = urlparse(u).path.lower()
-    if path.endswith(".svg") or BAD_IMG.search(path):
+    if path.endswith(".svg") or BAD_IMG.search(path) or BAD_PHOTO.search(path):
+        return ""
+    if not img_open(u, base):
         return ""
     return u
 
@@ -463,7 +474,7 @@ def apply_demand(db):
 TOPVIEWS = env("NBOT_TOPVIEWS_URL", "https://wikimedia.org/api/rest_v1/metrics/pageviews/top/{lang}.wikipedia/all-access/{y}/{m}/{d}")
 SKIP_TITLES = re.compile(r"^(Main_Page|Special:|Wikipedia:|Portal:|File:|Help:|Category:|Talk:|Template:|-$)", re.I)
 
-def queue_top_wikipedia(db, limit=60):
+def queue_top_wikipedia(db, limit=int(env("NBOT_TOPWIKI", "250"))):
     """The most read Wikipedia articles of yesterday (English + Hindi) go to the queue, so what many people ask about is already in the index.
     Runs at most once every 12 hours (bot_meta). Pictures come from each page's og:image like any other page."""
     row = db.execute("SELECT v FROM bot_meta WHERE k='top_wiki_run'").fetchone()
@@ -491,6 +502,88 @@ def queue_top_wikipedia(db, limit=60):
     db.execute("INSERT OR REPLACE INTO bot_meta (k,v) VALUES ('top_wiki_run', ?)", (str(time.time()),))
     log("%d top Wikipedia pages queued" % n)
     return n
+
+# ---------------------------------------------------------------- Wikipedia through its API (no HTML crawling, 20 articles per request)
+WIKI_API = env("NBOT_WIKI_API", "https://{lang}.wikipedia.org/w/api.php")
+
+def wiki_get(lang, params):
+    try:
+        r = requests.get(WIKI_API.format(lang=lang), params=dict(params, format="json"), headers={"User-Agent": UA}, timeout=25)
+        return r.json() if r.status_code == 200 else None
+    except Exception as e:
+        log("wikipedia api failed:", e); return None
+
+def queue_wiki_lists(db, cfg):
+    """sources.json "wiki_lists": pages like Wikipedia:Vital_articles/Level/4/History. Every article they link goes to the queue (once a week per list)."""
+    n = 0
+    for page in cfg.get("wiki_lists", []):
+        if left() < 120:
+            break
+        key = "wikilist:" + page
+        row = db.execute("SELECT v FROM bot_meta WHERE k=?", (key,)).fetchone()
+        if row and time.time() - float(row["v"]) < 7 * 86400:
+            continue
+        d = wiki_get("en", {"action": "parse", "page": page, "prop": "links", "redirects": 1})
+        links = (d or {}).get("parse", {}).get("links", [])
+        k = 0
+        for l in links:
+            if l.get("ns") != 0 or "exists" not in l:
+                continue
+            t = str(l.get("*", "")).replace(" ", "_")
+            if not t or SKIP_TITLES.search(t):
+                continue
+            u = "https://en.wikipedia.org/wiki/" + quote(t, safe="_(),:'!*-.~")
+            if not db.execute("SELECT 1 FROM crawl_queue WHERE url_hash=?", (h(u),)).fetchone():
+                queue_add(db, u, "tier3", 5.0); k += 1
+        db.execute("INSERT OR REPLACE INTO bot_meta (k,v) VALUES (?,?)", (key, str(time.time())))
+        db.commit(); n += k
+        log("wiki list %s: %d articles queued" % (page, k)); time.sleep(0.5)
+    return n
+
+def wiki_bulk(db, share=0.55):
+    """Index queued Wikipedia articles in batches of 20 through the API: intro text + the lead picture (open licence). Uses at most `share` of the run time."""
+    stop_at = MAX_RUNTIME * (1 - share)
+    done = 0
+    while left() > stop_at:
+        rows = db.execute("SELECT url FROM crawl_queue WHERE status='pending' AND domain IN ('en.wikipedia.org','hi.wikipedia.org') ORDER BY priority_score DESC LIMIT 200").fetchall()
+        rows = [r for r in rows if not SKIP_TITLES.search(unquote(r["url"].rsplit("/wiki/", 1)[-1]))]
+        if not rows:
+            break
+        by = {"en": [], "hi": []}
+        for r in rows:
+            by["hi" if "hi.wikipedia" in r["url"] else "en"].append(r["url"])
+        for lang, urls in by.items():
+            for i in range(0, len(urls), 20):
+                if left() <= stop_at:
+                    return done
+                batch = urls[i:i + 20]
+                titles = [unquote(u.rsplit("/wiki/", 1)[-1]).replace("_", " ") for u in batch]
+                d = wiki_get(lang, {"action": "query", "prop": "extracts|pageimages|info", "exintro": 1, "explaintext": 1, "exlimit": 20, "exchars": 1800,
+                                    "piprop": "thumbnail", "pithumbsize": 800, "pilimit": 20, "inprop": "url", "redirects": 1, "titles": "|".join(titles)})
+                now = int(time.time())
+                q = (d or {}).get("query")
+                if not q:
+                    for u in batch:
+                        db.execute("UPDATE crawl_queue SET fail_count=fail_count+1, last_crawled=?, status=CASE WHEN fail_count>=2 THEN 'blocked' ELSE status END WHERE url=?", (now, u))
+                    db.commit(); continue
+                alias = {}
+                for m in (q.get("normalized") or []): alias[m["from"]] = m["to"]
+                for m in (q.get("redirects") or []): alias[m["from"]] = m["to"]
+                pages = {p.get("title"): p for p in (q.get("pages") or {}).values()}
+                for u, t in zip(batch, titles):
+                    t2 = t
+                    for _ in range(3):
+                        t2 = alias.get(t2, t2)
+                    p = pages.get(t2)
+                    ex = re.sub(r"\s+", " ", (p or {}).get("extract", "") or "").strip()
+                    if p and ex and not re.search(r"may refer to|can refer to|disambiguation", ex[:200], re.I):
+                        th = (p.get("thumbnail") or {}).get("source", "")
+                        th = th if (th.startswith("https://") and not BAD_PHOTO.search(th.lower()) and not th.lower().endswith(".svg")) else ""
+                        upsert_doc(db, u, {"title": p.get("title", t2) + " - Wikipedia", "content": ex, "image_url": th, "image_alt": p.get("title", t2), "published": ""})
+                        done += 1
+                    db.execute("UPDATE crawl_queue SET status='indexed', last_crawled=?, fail_count=0 WHERE url=?", (now, u))
+                db.commit(); time.sleep(0.25)
+    return done
 
 # ---------------------------------------------------------------- pages
 def fetch_task(bot, r):
@@ -587,6 +680,17 @@ def main():
     except Exception as e:
         log('top wikipedia skipped:', e)
     apply_demand(db)
+    cfg_all = json.load(open(SOURCES, encoding="utf-8"))
+    try:
+        queue_wiki_lists(db, cfg_all)
+    except Exception as e:
+        log("wiki lists skipped:", e)
+    if not db.execute("SELECT 1 FROM bot_meta WHERE k='img_clean_v2'").fetchone() and env("NBOT_IMAGES_ANY") != "1":
+        bad = [r["rowid"] for r in db.execute("SELECT rowid, image_url, url FROM web_index WHERE image_url != ''").fetchall() if not img_open(r["image_url"], r["url"]) or BAD_PHOTO.search(urlparse(r["image_url"]).path.lower())]
+        for rid in bad:
+            db.execute("UPDATE web_index SET image_url='', image_alt='' WHERE rowid=?", (rid,))
+        db.execute("INSERT OR REPLACE INTO bot_meta (k,v) VALUES ('img_clean_v2','1')")
+        db.commit(); log("%d pictures from non-open sites removed from the index" % len(bad))
     bot = Polite()
     # 1) feeds that are due, round robin by domain
     now = int(time.time())
@@ -604,7 +708,11 @@ def main():
         if now - sm["last_crawled"] >= mins.get(sm["tier"], 1440) * 60 - 60:
             process_sitemap(db, bot, sm, mins)
             db.commit()
-    # 2) article pages, highest priority first
+    # 2a) Wikipedia articles through the API (fast: 20 per request), 2b) other article pages, highest priority first
+    try:
+        wb = wiki_bulk(db); log("%d Wikipedia articles indexed through the API" % wb); db.commit()
+    except Exception as e:
+        log("wikipedia bulk skipped:", e)
     pages = crawl_pages(db, bot)
     prune(db)
     db.commit()
