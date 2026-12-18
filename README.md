@@ -1,4 +1,4 @@
-# Nubilious Crawler v2
+# Nubilious Crawler (v2 service + NubiliousBot)
 
 Safe, Render-free-tier hybrid search + RAG service for LEPSA. FastAPI, no headless browser, no local disk: cache lives in Turso (SQLite FTS5).
 
@@ -17,3 +17,12 @@ Safe, Render-free-tier hybrid search + RAG service for LEPSA. FastAPI, no headle
 
 ## Tests
 `pip install -r requirements.txt && python3 tests/test_all.py` (offline: SQLite FTS5 + mocked web).
+
+## Two parts in this repo
+- **v2 service** (`main.py`, `discovery.py`, `reader.py`, `chunker.py`, `cache_turso.py`): live search API on Render. Uses `requirements.txt`.
+- **NubiliousBot** (`crawler.py`, `sources.json`, `.github/workflows/crawl.yml`, `php-integration/`): scheduled crawler that builds the search index on GitHub Actions. Uses `requirements-bot.txt`.
+
+They are independent: Render never installs the bot's libraries and the Action never installs the service's.
+
+## Env file
+Copy `env.example` to `.env` for local runs (on Render set the same names in the dashboard).
