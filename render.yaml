@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: nubilious-crawler-v2
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT --workers 1
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: CRAWLER_API_KEY
+        sync: false
+      - key: TURSO_DATABASE_URL
+        sync: false
+      - key: TURSO_AUTH_TOKEN
+        sync: false
+      - key: SEARXNG_BASE_URL
+        sync: false
+      - key: BRAVE_SEARCH_API_KEY
+        sync: false
+      - key: GITHUB_TOKEN
+        sync: false
