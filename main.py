@@ -90,7 +90,7 @@ async def health() -> Dict[str, Any]:
             turso = await asyncio.wait_for(c["cache"].ping(), 3.0)
         except Exception:
             turso = False
-    return {"status": "ok", "memory_mb": memory_mb(), "turso": turso, "cache_enabled": c["cache"] is not None}
+    return {"status": "ok", "memory_mb": memory_mb(), "turso": turso, "cache_enabled": c["cache"] is not None, "engines": discovery.health_report()}
 
 
 def _score_to_quality(top: float, source_type: str, n_chunks: int) -> float:
@@ -107,7 +107,15 @@ async def _read_candidates(c: Dict[str, Any], query: str, cands: List[discovery.
             page = await reader.read_page(c["client"], cand.url, s.max_page_bytes, s.jina_key, c["extract_sem"])
         return cand, page
 
-    pages = [r for r in await asyncio.gather(*(one(x) for x in cands)) if r[1]]
+    pages, prints = [], []
+    for cand, page in await asyncio.gather(*(one(x) for x in cands)):       # candidates arrive best-first, so the better copy is kept
+        if not page:
+            continue
+        fp = chunker.shingles(page["text"])
+        if any(chunker.near_duplicate(fp, old) for old in prints):          # a mirror / copied article would only waste one of the 8 chunk slots
+            continue
+        prints.append(fp)
+        pages.append((cand, page))
     texts = [p["text"][:20000] for _, p in pages]
     out = []
     for i, (cand, page) in enumerate(pages):

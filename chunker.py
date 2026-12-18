@@ -180,3 +180,15 @@ def coverage(query: str, text: str) -> float:
         return 0.0
     have = set(tokens(text))
     return len(q & have) / len(q)
+
+
+def shingles(text: str, n: int = 5, cap: int = 400) -> set:
+    """Set of hashed 5-word windows from the start of a page: a cheap fingerprint to spot mirrors and copied articles."""
+    w = [t for t in re.findall(r"[a-z0-9]+", (text or "").lower()[:6000])]
+    return {hash(" ".join(w[i:i + n])) for i in range(0, max(0, len(w) - n + 1))} if len(w) >= n else set()
+
+
+def near_duplicate(a: set, b: set, threshold: float = 0.6) -> bool:
+    if not a or not b:
+        return False
+    return len(a & b) / min(len(a), len(b)) >= threshold
